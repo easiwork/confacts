@@ -36,25 +36,8 @@ function Sidebar({
           setEntityMentions([]);
         }
       } else {
-        // Browser mode - use mock data
-        const mockMentions = [
-          {
-            id: 1,
-            date: "2024-01-15",
-            title: "Meeting with John",
-            mention_text: entity.name,
-            context: "Had a great conversation with John about the project...",
-          },
-          {
-            id: 2,
-            date: "2024-01-10",
-            title: "Coffee with John",
-            mention_text: entity.name,
-            context:
-              "John mentioned he was working on something interesting...",
-          },
-        ];
-        setEntityMentions(mockMentions);
+        // Browser mode - no data available
+        setEntityMentions([]);
       }
     } catch (error) {
       console.error("Failed to load entity mentions:", error);
@@ -75,14 +58,8 @@ function Sidebar({
           setAllEntities([]);
         }
       } else {
-        // Browser mode - use mock data
-        const mockEntities = [
-          { id: 1, name: "John Smith", type: "person", mention_count: 5 },
-          { id: 2, name: "New York", type: "place", mention_count: 3 },
-          { id: 3, name: "The Great Gatsby", type: "media", mention_count: 2 },
-          { id: 4, name: "Apple Inc.", type: "organization", mention_count: 4 },
-        ];
-        setAllEntities(mockEntities);
+        // Browser mode - no data available
+        setAllEntities([]);
       }
     } catch (error) {
       console.error("Failed to load entities:", error);
@@ -155,7 +132,14 @@ function Sidebar({
       <div className="sidebar-header">
         <div className="sidebar-title">
           {selectedEntity ? (
-            <div>
+            <div className="entity-header">
+              <button
+                onClick={() => onEntitySelect(null)}
+                className="back-button"
+                title="Back to all entities"
+              >
+                ←
+              </button>
               <span className="entity-icon">
                 {getEntityTypeIcon(selectedEntity.type)}
               </span>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import EntityLinker from "./EntityLinker";
+import nlp from "compromise";
 import "./styles.css";
 
 function Editor({ content, onChange, onEntityClick, theme }) {
@@ -9,7 +9,6 @@ function Editor({ content, onChange, onEntityClick, theme }) {
   const [entities, setEntities] = useState([]);
   const [isProcessing, setIsProcessing] = useState(false);
   const textareaRef = useRef(null);
-  const entityLinker = useRef(new EntityLinker());
 
   // Process content for entity linking
   useEffect(() => {
@@ -24,23 +23,49 @@ function Editor({ content, onChange, onEntityClick, theme }) {
   const processContentForEntities = async (text) => {
     setIsProcessing(true);
     try {
-      // Extract entities from the text
-      const extractedEntities =
-        entityLinker.current.processTextWithPositions(text);
+      // Extract entities using compromise directly
+      const doc = nlp(text);
+      const extractedEntities = [];
 
-      // Get existing entities from database for linking
-      const existingEntities = await getAllExistingEntities();
+      // Extract people
+      const people = doc.people().out("array");
+      people.forEach((person) => {
+        if (person && person.trim()) {
+          extractedEntities.push({
+            name: person.trim(),
+            type: "person",
+            context: "person",
+          });
+        }
+      });
 
-      // Link entities to existing ones
-      const linkedEntities = await entityLinker.current.linkEntities(
-        extractedEntities,
-        existingEntities
-      );
+      // Extract places
+      const places = doc.places().out("array");
+      places.forEach((place) => {
+        if (place && place.trim()) {
+          extractedEntities.push({
+            name: place.trim(),
+            type: "place",
+            context: "place",
+          });
+        }
+      });
 
-      setEntities(linkedEntities);
+      // Remove duplicates
+      const uniqueEntities = [];
+      const seen = new Set();
+      extractedEntities.forEach((entity) => {
+        const key = entity.name.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          uniqueEntities.push(entity);
+        }
+      });
 
-      // Generate preview content with entity links
-      const processedContent = generatePreviewWithLinks(text, linkedEntities);
+      setEntities(uniqueEntities);
+
+      // Create clickable entities in the preview
+      const processedContent = createClickableEntities(text, uniqueEntities);
       setPreviewContent(processedContent);
     } catch (error) {
       console.error("Error processing entities:", error);
@@ -62,23 +87,48 @@ function Editor({ content, onChange, onEntityClick, theme }) {
     }
   };
 
-  const generatePreviewWithLinks = (text, entities) => {
+  const createClickableEntities = (text, entities) => {
     let processedText = text;
 
-    // Sort entities by position (descending) to avoid index shifting
-    const sortedEntities = [...entities].sort((a, b) => b.start - a.start);
+    // Sort entities by length (longest first) to avoid partial replacements
+    const sortedEntities = [...entities].sort(
+      (a, b) => b.name.length - a.name.length
+    );
 
     sortedEntities.forEach((entity) => {
-      const before = processedText.substring(0, entity.start);
-      const after = processedText.substring(entity.end);
-      const entityText = processedText.substring(entity.start, entity.end);
+      // Create a regex that matches the entity name as a whole word
+      const regex = new RegExp(
+        `\\b${entity.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+        "gi"
+      );
 
-      // Create clickable link
-      const link = `[${entityText}](entity://${entity.name}|${entity.type})`;
-      processedText = before + link + after;
+      // Replace with clickable span
+      processedText = processedText.replace(
+        regex,
+        `<span class="entity-link" data-entity-name="${entity.name}" data-entity-type="${entity.type}">${entity.name}</span>`
+      );
     });
 
     return processedText;
+  };
+
+  const handleEntityClick = (entityName, entityType) => {
+    // Find the entity in our entities list
+    const entity = entities.find(
+      (ent) => ent.name === entityName && ent.type === entityType
+    );
+
+    if (entity) {
+      onEntityClick(entity);
+    } else {
+      // Create a temporary entity object if not found in current entities
+      const tempEntity = {
+        name: entityName,
+        type: entityType,
+        context: entityType,
+      };
+      onEntityClick(tempEntity);
+    }
   };
 
   const handleTextChange = (e) => {
@@ -93,45 +143,6 @@ function Editor({ content, onChange, onEntityClick, theme }) {
       const saveEvent = new CustomEvent("saveEntry");
       window.dispatchEvent(saveEvent);
     }
-  };
-
-  const handleEntityLinkClick = (e, entityName, entityType) => {
-    e.preventDefault();
-
-    // Find the entity in our entities list
-    const entity = entities.find(
-      (e) => e.name === entityName && e.type === entityType
-    );
-
-    if (entity) {
-      onEntityClick(entity);
-    }
-  };
-
-  // Custom renderer for markdown links that handles entity links
-  const customRenderers = {
-    link: ({ href, children, ...props }) => {
-      if (href && href.startsWith("entity://")) {
-        const [, entityName, entityType] = href.split("|");
-        return (
-          <a
-            href="#"
-            onClick={(e) => handleEntityLinkClick(e, entityName, entityType)}
-            className="entity-link"
-            data-entity-name={entityName}
-            data-entity-type={entityType}
-            {...props}
-          >
-            {children}
-          </a>
-        );
-      }
-      return (
-        <a href={href} {...props}>
-          {children}
-        </a>
-      );
-    },
   };
 
   return (
@@ -163,14 +174,20 @@ function Editor({ content, onChange, onEntityClick, theme }) {
               {entities.length} entities detected
             </span>
           </div>
-          <div className="preview-content">
+          <div
+            className="preview-content"
+            onClick={(e) => {
+              const entityLink = e.target.closest(".entity-link");
+              if (entityLink) {
+                e.preventDefault();
+                const entityName = entityLink.dataset.entityName;
+                const entityType = entityLink.dataset.entityType;
+                handleEntityClick(entityName, entityType);
+              }
+            }}
+          >
             {previewContent ? (
-              <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                components={customRenderers}
-              >
-                {previewContent}
-              </ReactMarkdown>
+              <div dangerouslySetInnerHTML={{ __html: previewContent }} />
             ) : (
               <div className="preview-placeholder">
                 Start typing to see your markdown preview here...

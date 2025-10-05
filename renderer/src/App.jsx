@@ -19,8 +19,41 @@ function App() {
 
   const initializeApp = async () => {
     try {
-      // Check if we're running in Electron
-      if (window.electronAPI) {
+      // Debug: Check what's available on window
+      console.log("User agent:", navigator.userAgent);
+      console.log("Window object keys:", Object.keys(window));
+      console.log("testPreload available:", !!window.testPreload);
+      console.log("testPreload value:", window.testPreload);
+      console.log("electronAPI available:", !!window.electronAPI);
+      console.log(
+        "electronAPI methods:",
+        window.electronAPI ? Object.keys(window.electronAPI) : "N/A"
+      );
+      console.log(
+        "process object:",
+        typeof process !== "undefined" ? Object.keys(process) : "N/A"
+      );
+
+      // Check if we're running in Electron (multiple ways to detect)
+      const isElectron =
+        window.electronAPI ||
+        (navigator.userAgent && navigator.userAgent.includes("Electron")) ||
+        (window.process &&
+          window.process.versions &&
+          window.process.versions.electron);
+
+      console.log("Electron detection:", {
+        electronAPI: !!window.electronAPI,
+        userAgent: navigator.userAgent.includes("Electron"),
+        process: !!(
+          window.process &&
+          window.process.versions &&
+          window.process.versions.electron
+        ),
+        isElectron: isElectron,
+      });
+
+      if (isElectron) {
         // Load settings
         const settings = await window.electronAPI.getSettings();
         setTheme(settings.theme || "light");
@@ -34,7 +67,8 @@ function App() {
         await loadEntry(today);
       } else {
         // Running in browser - set defaults
-        console.log("Running in browser mode");
+        console.log("Running in browser mode - electronAPI not available");
+        console.log("Available window properties:", Object.keys(window));
         setTheme("light");
         setSidebarWidth(300);
         const today = new Date().toISOString().split("T")[0];
@@ -68,7 +102,21 @@ function App() {
 
   const saveEntry = async () => {
     try {
-      if (window.electronAPI) {
+      const isElectron =
+        window.electronAPI ||
+        (navigator.userAgent && navigator.userAgent.includes("Electron")) ||
+        (window.process &&
+          window.process.versions &&
+          window.process.versions.electron);
+
+      console.log(
+        "saveEntry called - isElectron:",
+        isElectron,
+        "electronAPI available:",
+        !!window.electronAPI
+      );
+
+      if (isElectron && window.electronAPI) {
         // Save entry (this will save to file and extract entities)
         const result = await window.electronAPI.saveEntry({
           date: currentDate,
@@ -81,9 +129,17 @@ function App() {
 
         console.log("Entry saved successfully");
       } else {
-        // Browser mode - just log
-        console.log("Browser mode: Entry would be saved here");
-        alert("In Electron mode, your entry would be saved automatically!");
+        // Not in Electron or electronAPI not available
+        console.log("Not in Electron mode or electronAPI not available");
+        console.log(
+          "isElectron:",
+          isElectron,
+          "electronAPI:",
+          !!window.electronAPI
+        );
+        alert(
+          "Error: Electron API not available. Please restart the app or check the console for details."
+        );
       }
     } catch (error) {
       console.error("Failed to save entry:", error);

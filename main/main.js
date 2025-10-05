@@ -19,6 +19,7 @@ function createWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       preload: path.join(__dirname, "preload.js"),
+      enableRemoteModule: false,
     },
     titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 20, y: 20 },
@@ -116,20 +117,42 @@ ipcMain.handle("save-entry", async (event, { date, content }) => {
       // Save entry to database first
       const entryResult = db.saveEntry(date, "", content);
 
+      // Get the entry ID (either from insert or existing entry)
+      let entryId;
+      if (entryResult.lastInsertRowid) {
+        entryId = entryResult.lastInsertRowid;
+      } else {
+        // If it was an existing entry, get its ID
+        const existingEntry = db.getEntry(date);
+        entryId = existingEntry ? existingEntry.id : null;
+      }
+
       // Save entities and link them to the entry
-      for (const entity of entities) {
-        const entityResult = db.saveEntity(entity.entity, entity.context);
-        if (entityResult && entryResult) {
-          db.linkEntryToEntity(
-            entryResult.lastInsertRowid,
-            entityResult.id,
-            entity.entity,
-            entity.context
-          );
+      if (entryId) {
+        for (const entity of entities) {
+          const entityResult = db.saveEntity(entity.entity, entity.type);
+          if (entityResult) {
+            const entityId = entityResult.id || entityResult.lastInsertRowid;
+            if (entityId) {
+              db.linkEntryToEntity(
+                entryId,
+                entityId,
+                entity.entity, // mention_text
+                entity.context // context (sentence)
+              );
+            }
+          }
         }
       }
 
       console.log(`Saved ${entities.length} entities for entry ${date}`);
+
+      // Debug: Check if entities were actually saved
+      const allEntities = db.getAllEntities();
+      console.log(`Total entities in database: ${allEntities.length}`);
+      if (allEntities.length > 0) {
+        console.log("Sample entities:", allEntities.slice(0, 3));
+      }
     }
 
     return { success: true };
@@ -264,76 +287,97 @@ async function extractEntities(content, entryId) {
     const doc = nlp(content);
 
     const entities = [];
+    const sentences = content
+      .split(/[.!?]+/)
+      .filter((s) => s.trim().length > 0);
+
+    // Helper function to find the sentence containing an entity
+    const findSentenceContext = (entityText) => {
+      for (const sentence of sentences) {
+        if (sentence.toLowerCase().includes(entityText.toLowerCase())) {
+          return sentence.trim();
+        }
+      }
+      return null;
+    };
 
     // Extract people
-    const people = doc.people().out("array");
+    const people = doc.people();
     people.forEach((person) => {
-      if (person && person.trim()) {
+      const text = person.text();
+      if (text && text.trim()) {
+        const context = findSentenceContext(text);
         entities.push({
-          entity: person.trim(),
-          alias: person.trim(),
-          context: "person",
+          entity: text.trim(),
+          alias: text.trim(),
+          type: "person",
+          context: context || text.trim(),
           entryId,
         });
       }
     });
 
     // Extract places
-    const places = doc.places().out("array");
+    const places = doc.places();
     places.forEach((place) => {
-      if (place && place.trim()) {
+      const text = place.text();
+      if (text && text.trim()) {
+        const context = findSentenceContext(text);
         entities.push({
-          entity: place.trim(),
-          alias: place.trim(),
-          context: "place",
+          entity: text.trim(),
+          alias: text.trim(),
+          type: "place",
+          context: context || text.trim(),
           entryId,
         });
       }
     });
 
-    // Extract organizations (compromise doesn't have organizations, so we'll use a simple pattern)
+    // Extract organizations
     const orgPattern =
       /\b[A-Z][a-z]+(?: [A-Z][a-z]+)* (?:Inc|Corp|LLC|Ltd|Company|Co|University|College|School)\b/g;
-    const orgMatches = content.match(orgPattern);
-    if (orgMatches) {
-      orgMatches.forEach((org) => {
-        if (org && org.trim()) {
-          entities.push({
-            entity: org.trim(),
-            alias: org.trim(),
-            context: "organization",
-            entryId,
-          });
-        }
-      });
+    let orgMatch;
+    while ((orgMatch = orgPattern.exec(content)) !== null) {
+      const text = orgMatch[0];
+      if (text && text.trim()) {
+        const context = findSentenceContext(text);
+        entities.push({
+          entity: text.trim(),
+          alias: text.trim(),
+          type: "organization",
+          context: context || text.trim(),
+          entryId,
+        });
+      }
     }
 
-    // Also extract simple proper nouns (capitalized words that might be names)
+    // Extract simple proper nouns (capitalized words that might be names)
     const properNounPattern = /\b[A-Z][a-z]+ [A-Z][a-z]+\b/g;
-    const properNouns = content.match(properNounPattern);
-    if (properNouns) {
-      properNouns.forEach((noun) => {
-        if (
-          noun &&
-          noun.trim() &&
-          !entities.some((e) => e.entity === noun.trim())
-        ) {
-          entities.push({
-            entity: noun.trim(),
-            alias: noun.trim(),
-            context: "person",
-            entryId,
-          });
-        }
-      });
+    let nounMatch;
+    while ((nounMatch = properNounPattern.exec(content)) !== null) {
+      const text = nounMatch[0];
+      if (
+        text &&
+        text.trim() &&
+        !entities.some((e) => e.entity === text.trim())
+      ) {
+        const context = findSentenceContext(text);
+        entities.push({
+          entity: text.trim(),
+          alias: text.trim(),
+          type: "person",
+          context: context || text.trim(),
+          entryId,
+        });
+      }
     }
 
-    // Remove duplicates based on entity name (case-insensitive)
+    // Remove duplicates based on entity name and type
     const uniqueEntities = [];
     const seen = new Set();
 
     entities.forEach((entity) => {
-      const key = entity.entity.toLowerCase();
+      const key = `${entity.entity.toLowerCase()}_${entity.type}`;
       if (!seen.has(key)) {
         seen.add(key);
         uniqueEntities.push(entity);
