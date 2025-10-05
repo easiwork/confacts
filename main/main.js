@@ -497,7 +497,7 @@ function findSimilarEntity(entityName, entityType, existingEntities) {
 async function extractEntities(content, entryId) {
   try {
     const { Ollama } = require("ollama");
-    const ollama = new Ollama({ host: "http://localhost:11434" });
+    const ollama = new Ollama({ host: "http://127.0.0.1:11434" });
 
     const sentences = content
       .split(/[.!?]+/)

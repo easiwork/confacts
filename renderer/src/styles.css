@@ -432,17 +432,6 @@ body {
   letter-spacing: 0.5px;
 }
 
-.entity-card {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 16px;
-  background-color: var(--accent-primary);
-  color: white;
-  border-radius: 6px;
-  font-weight: 500;
-}
-
 .entity-name {
   font-size: 16px;
 }
