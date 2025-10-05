@@ -156,6 +156,14 @@ function App() {
     setSidebarOpen(true);
   };
 
+  const handleMentionClick = async (date) => {
+    // Load the entry for the clicked mention
+    await handleDateChange(date);
+    // Close the sidebar to show the loaded entry
+    setSidebarOpen(false);
+    setSelectedEntity(null);
+  };
+
   const toggleSidebar = () => {
     setSidebarOpen(!sidebarOpen);
   };
@@ -222,6 +230,7 @@ function App() {
             selectedEntity={selectedEntity}
             onClose={() => setSidebarOpen(false)}
             onEntitySelect={setSelectedEntity}
+            onMentionClick={handleMentionClick}
             width={sidebarWidth}
             onResize={handleSidebarResize}
             theme={theme}

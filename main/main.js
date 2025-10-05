@@ -129,18 +129,72 @@ ipcMain.handle("save-entry", async (event, { date, content }) => {
 
       // Save entities and link them to the entry
       if (entryId) {
+        // Get all existing entities for fuzzy matching
+        const allExistingEntities = db.getAllEntities();
+
         for (const entity of entities) {
-          const entityResult = db.saveEntity(entity.entity, entity.type);
-          if (entityResult) {
-            const entityId = entityResult.id || entityResult.lastInsertRowid;
-            if (entityId) {
-              db.linkEntryToEntity(
-                entryId,
-                entityId,
-                entity.entity, // mention_text
-                entity.context // context (sentence)
-              );
+          // Check if entity already exists (by name or alias)
+          let existingEntity = db.findEntityByName(entity.entity, entity.type);
+
+          if (!existingEntity) {
+            // Check if any alias matches
+            existingEntity = db.findEntityByAlias(entity.entity, entity.type);
+          }
+
+          // If still not found, try fuzzy matching
+          if (!existingEntity) {
+            existingEntity = findSimilarEntity(
+              entity.entity,
+              entity.type,
+              allExistingEntities
+            );
+          }
+
+          let entityId;
+          if (existingEntity) {
+            // Use existing entity
+            entityId = existingEntity.id;
+            console.log(
+              `Using existing entity: ${entity.entity} -> ${existingEntity.name} (ID: ${entityId})`
+            );
+
+            // Add as alias if it's different from the canonical name
+            if (
+              entity.entity.toLowerCase() !== existingEntity.name.toLowerCase()
+            ) {
+              try {
+                db.addEntityAlias(entityId, entity.entity);
+                console.log(
+                  `Added alias: ${entity.entity} for entity ${existingEntity.name}`
+                );
+              } catch (error) {
+                // Alias might already exist, that's okay
+                console.log(
+                  `Alias ${entity.entity} already exists for entity ${existingEntity.name}`
+                );
+              }
             }
+          } else {
+            // Create new entity with canonical name
+            const entityResult = db.saveEntity(
+              entity.entity,
+              entity.type,
+              entity.entity
+            );
+            entityId = entityResult.id || entityResult.lastInsertRowid;
+            console.log(
+              `Created new entity: ${entity.entity} (ID: ${entityId})`
+            );
+          }
+
+          if (entityId) {
+            // Link the mention to the entry
+            db.linkEntryToEntity(
+              entryId,
+              entityId,
+              entity.entity, // mention_text
+              entity.context // context (sentence)
+            );
           }
         }
       }
@@ -279,6 +333,58 @@ ipcMain.handle("search-entities", async (event, query) => {
     return { success: false, error: error.message };
   }
 });
+
+// Fuzzy matching function for entity names
+function findSimilarEntity(entityName, entityType, existingEntities) {
+  const normalizedName = entityName.toLowerCase().trim();
+
+  for (const existing of existingEntities) {
+    const existingName = existing.name.toLowerCase().trim();
+
+    // Exact match
+    if (existingName === normalizedName) {
+      return existing;
+    }
+
+    // Check if one name is contained in the other (for nicknames)
+    if (
+      existingName.includes(normalizedName) ||
+      normalizedName.includes(existingName)
+    ) {
+      return existing;
+    }
+
+    // Check for common nickname patterns
+    const nicknamePatterns = [
+      { full: "nathaniel", short: "nate" },
+      { full: "michael", short: "mike" },
+      { full: "robert", short: "bob" },
+      { full: "richard", short: "rick" },
+      { full: "william", short: "bill" },
+      { full: "james", short: "jim" },
+      { full: "david", short: "dave" },
+      { full: "christopher", short: "chris" },
+      { full: "matthew", short: "matt" },
+      { full: "andrew", short: "andy" },
+      { full: "daniel", short: "dan" },
+      { full: "benjamin", short: "ben" },
+      { full: "alexander", short: "alex" },
+      { full: "jonathan", short: "jon" },
+      { full: "anthony", short: "tony" },
+    ];
+
+    for (const pattern of nicknamePatterns) {
+      if (
+        (existingName === pattern.full && normalizedName === pattern.short) ||
+        (existingName === pattern.short && normalizedName === pattern.full)
+      ) {
+        return existing;
+      }
+    }
+  }
+
+  return null;
+}
 
 // Entity extraction function
 async function extractEntities(content, entryId) {

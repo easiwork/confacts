@@ -5,6 +5,7 @@ function Sidebar({
   selectedEntity,
   onClose,
   onEntitySelect,
+  onMentionClick,
   width,
   onResize,
   theme,
@@ -193,7 +194,14 @@ function Sidebar({
               ) : entityMentions.length > 0 ? (
                 <div className="mentions-list">
                   {entityMentions.map((mention) => (
-                    <div key={mention.id} className="mention-item">
+                    <div
+                      key={mention.id}
+                      className="mention-item clickable"
+                      onClick={() =>
+                        onMentionClick && onMentionClick(mention.date)
+                      }
+                      title="Click to load this entry"
+                    >
                       <div className="mention-date">
                         {formatDate(mention.date)}
                       </div>

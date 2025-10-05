@@ -532,6 +532,16 @@ body {
   box-shadow: var(--shadow);
 }
 
+.mention-item.clickable {
+  cursor: pointer;
+}
+
+.mention-item.clickable:hover {
+  border-color: var(--accent-color);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
 .mention-date {
   font-size: 0.8rem;
   color: var(--text-secondary);
