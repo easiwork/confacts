@@ -1,151 +1,134 @@
 # Confacts Journal
 
-An Electron-based journaling app that automatically links entities (people, places, organizations) across journal entries using NLP and fuzzy matching.
+An Electron-based journaling app that automatically links entities (people, places, organizations, media) across all your journal entries using NLP and fuzzy matching.
 
 ## Features
 
-- **Markdown Editor**: Write journal entries in Markdown with live preview
-- **Entity Linking**: Automatically detect and link people, places, and organizations
-- **Fuzzy Matching**: Smart entity matching using Fuse.js for similar names
-- **Entity Management**: Merge aliases and disambiguate entities with same names
+- **Markdown Editor**: Split-pane editor with live preview
+- **Entity Extraction**: Automatically detects people, places, organizations, and media using NLP
+- **Entity Linking**: Click on any detected entity to see all previous mentions
+- **Fuzzy Matching**: Smart linking of similar entities (e.g., "Nate" ≈ "Nathaniel")
+- **Alias Management**: Merge different names for the same entity
 - **Local Storage**: All data stored locally using SQLite
-- **Theme Support**: Light and dark themes with persistent settings
-- **Split View**: Edit and preview simultaneously
-
-## Tech Stack
-
-- **Frontend**: Electron + Vite + React
-- **Database**: SQLite with better-sqlite3
-- **NLP**: Compromise.js for entity extraction
-- **Fuzzy Matching**: Fuse.js for entity similarity
-- **Storage**: electron-store for settings persistence
+- **Theme Support**: Light and dark themes
+- **Persistent Settings**: Window size, theme, and sidebar width are remembered
 
 ## Installation
 
-1. **Clone and install dependencies**:
-
+1. Clone this repository
+2. Install dependencies:
    ```bash
    npm install
    ```
 
-2. **Rebuild better-sqlite3 for Electron**:
+## Development
 
-   ```bash
-   npm run postinstall
-   ```
+To run the app in development mode:
 
-   If you encounter issues with better-sqlite3, you may need to rebuild it manually:
-
-   ```bash
-   npm rebuild better-sqlite3 --build-from-source
-   ```
-
-3. **Start development server**:
-   ```bash
-   npm run dev
-   ```
-
-## Project Structure
-
-```
-confacts/
-├── main/                 # Electron main process
-│   ├── main.js          # Main process entry point
-│   ├── preload.js       # Preload script for secure IPC
-│   └── db.js            # SQLite database operations
-├── renderer/            # React frontend
-│   ├── App.jsx          # Main app component
-│   ├── Editor.jsx       # Markdown editor component
-│   ├── Sidebar.jsx      # Entity sidebar component
-│   ├── EntityLinker.js  # Entity linking utilities
-│   ├── main.jsx         # React entry point
-│   └── styles.css       # Global styles
-├── data/                # Local data storage
-│   ├── entries/         # Markdown journal entries
-│   └── entities.db      # SQLite database
-└── dist/                # Built application
+```bash
+npm run dev
 ```
 
-## Usage
+This will start both the Vite development server and Electron.
 
-1. **Write Journal Entries**: Use the markdown editor to write your daily entries
-2. **Entity Detection**: The app automatically detects people, places, and organizations
-3. **Entity Linking**: Click on detected entities to see all previous mentions
-4. **Entity Management**: Merge similar entities and manage aliases in the sidebar
-5. **Navigation**: Use date navigation to browse previous entries
+## Building
 
-## Database Schema
-
-### Entities Table
-
-```sql
-CREATE TABLE entities (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  entry_id TEXT NOT NULL,
-  entity TEXT NOT NULL,
-  alias TEXT NOT NULL,
-  context TEXT NOT NULL,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-```
-
-### Entity Aliases Table
-
-```sql
-CREATE TABLE entity_aliases (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  canonical_entity TEXT NOT NULL,
-  alias TEXT NOT NULL,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(canonical_entity, alias)
-);
-```
-
-## Building for Production
+To build the app for production:
 
 ```bash
 npm run build:electron
 ```
 
+## Usage
+
+### Writing Entries
+
+1. Select a date using the date picker in the header
+2. Optionally add a title for your entry
+3. Write your journal entry in markdown format
+4. The app automatically detects entities as you type
+5. Click "Save" or use Ctrl+S to save your entry
+
+### Entity Linking
+
+- **Detected entities** appear as clickable links in the preview pane
+- **Click any entity link** to open the sidebar and see all previous mentions
+- **View context** around each mention to understand the reference
+- **Manage aliases** by clicking "Manage Aliases" in the entity sidebar
+
+### Sidebar Features
+
+- **Entity Overview**: Browse all detected entities across your journal
+- **Search**: Find specific entities using the search box
+- **Mention History**: See every time an entity was mentioned with context
+- **Alias Management**: Add alternative names for entities
+- **Entity Merging**: Combine similar entities (e.g., "John Smith" and "John")
+
+### File Structure
+
+Your journal entries are saved in two places:
+
+- **Database**: `/data/entities.db` - stores entities and relationships
+- **Files**: `/data/entries/YYYY-MM-DD.md` - individual markdown files
+
+## Technical Details
+
+### Architecture
+
+- **Frontend**: React + Vite
+- **Backend**: Electron main process
+- **Database**: SQLite with better-sqlite3
+- **NLP**: Compromise.js for entity extraction
+- **Fuzzy Matching**: Fuse.js for entity similarity
+- **Settings**: electron-store for persistence
+
+### Entity Types
+
+The app detects and links:
+
+- **People**: Names of individuals
+- **Places**: Cities, countries, locations
+- **Organizations**: Companies, institutions, groups
+- **Media**: Books, movies, songs (detected from quotes or italics)
+- **Other**: Additional proper nouns
+
+### Database Schema
+
+- `entries`: Journal entries with date, title, content
+- `entities`: Detected entities with type and canonical name
+- `entity_aliases`: Alternative names for entities
+- `entry_entities`: Many-to-many relationship between entries and entities
+
+## Customization
+
+### Themes
+
+The app supports light and dark themes. Toggle using the theme button in the header.
+
+### Settings
+
+Settings are automatically saved and include:
+
+- Window size and position
+- Theme preference
+- Sidebar width
+
 ## Troubleshooting
 
-### better-sqlite3 Issues
+### Common Issues
 
-If you encounter issues with better-sqlite3 not working with Electron:
+1. **Entities not detected**: Make sure you're using proper nouns (capitalized names)
+2. **Links not working**: Ensure the entity was properly saved to the database
+3. **Performance issues**: Large journals may take time to process entities
 
-1. **Rebuild for Electron**:
+### Data Recovery
 
-   ```bash
-   npm rebuild better-sqlite3 --build-from-source
-   ```
-
-2. **Check Electron version compatibility**:
-
-   ```bash
-   npm list electron
-   npm list better-sqlite3
-   ```
-
-3. **Alternative**: If issues persist, you can use `sqlite3` instead of `better-sqlite3`:
-   ```bash
-   npm uninstall better-sqlite3
-   npm install sqlite3
-   ```
-
-### Development Issues
-
-- **Port conflicts**: If port 5173 is in use, modify `vite.config.js`
-- **Entity detection**: Ensure compromise.js is properly loaded in the main process
-- **File permissions**: Ensure the app has write permissions to the `data/` directory
+Your journal entries are saved as individual markdown files in `/data/entries/`, so your content is always safe even if the database is corrupted.
 
 ## Contributing
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
+This is a personal project, but feel free to fork and modify for your own use.
 
 ## License
 
-MIT License - see LICENSE file for details.
+MIT License - feel free to use and modify as needed.

@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs").promises;
-const Database = require("./db");
+const DatabaseManager = require("./db");
 const Store = require("electron-store");
 
 // Initialize electron-store for settings
@@ -71,7 +71,7 @@ function createWindow() {
 
   // Initialize database
   try {
-    db = new Database();
+    db = new DatabaseManager();
     console.log("Database initialized successfully");
   } catch (error) {
     console.error("Error initializing database:", error);
@@ -112,9 +112,24 @@ ipcMain.handle("save-entry", async (event, { date, content }) => {
         `Extracted ${entities.length} entities for entry ${date}:`,
         entities.map((e) => e.entity)
       );
-      await db.saveEntities(date, entities);
-      const count = db.getEntityCountForEntry(date);
-      console.log(`Total entities in database for entry ${date}: ${count}`);
+
+      // Save entry to database first
+      const entryResult = db.saveEntry(date, "", content);
+
+      // Save entities and link them to the entry
+      for (const entity of entities) {
+        const entityResult = db.saveEntity(entity.entity, entity.context);
+        if (entityResult && entryResult) {
+          db.linkEntryToEntity(
+            entryResult.lastInsertRowid,
+            entityResult.id,
+            entity.entity,
+            entity.context
+          );
+        }
+      }
+
+      console.log(`Saved ${entities.length} entities for entry ${date}`);
     }
 
     return { success: true };
@@ -163,7 +178,12 @@ ipcMain.handle("get-entity-mentions", async (event, entity) => {
     if (!db) {
       return { success: false, error: "Database not initialized" };
     }
-    const mentions = await db.getEntityMentions(entity);
+    // Find entity by name first
+    const entityRecord = db.findEntityByName(entity);
+    if (!entityRecord) {
+      return { success: true, mentions: [] };
+    }
+    const mentions = db.getEntityMentions(entityRecord.id);
     return { success: true, mentions };
   } catch (error) {
     console.error("Error getting entity mentions:", error);
@@ -176,7 +196,15 @@ ipcMain.handle("merge-entities", async (event, { fromEntity, toEntity }) => {
     if (!db) {
       return { success: false, error: "Database not initialized" };
     }
-    await db.mergeEntities(fromEntity, toEntity);
+    // Find entities by name
+    const fromEntityRecord = db.findEntityByName(fromEntity);
+    const toEntityRecord = db.findEntityByName(toEntity);
+
+    if (!fromEntityRecord || !toEntityRecord) {
+      return { success: false, error: "One or both entities not found" };
+    }
+
+    db.mergeEntities(fromEntityRecord.id, toEntityRecord.id);
     return { success: true };
   } catch (error) {
     console.error("Error merging entities:", error);
@@ -204,7 +232,7 @@ ipcMain.handle("get-all-entities", async (event) => {
     if (!db) {
       return { success: false, error: "Database not initialized" };
     }
-    const entities = await db.getAllEntities();
+    const entities = db.getAllEntities();
     return { success: true, entities };
   } catch (error) {
     console.error("Error getting all entities:", error);
@@ -217,8 +245,12 @@ ipcMain.handle("search-entities", async (event, query) => {
     if (!db) {
       return { success: false, error: "Database not initialized" };
     }
-    const entities = await db.searchEntities(query);
-    return { success: true, entities };
+    // Simple search implementation - get all entities and filter
+    const allEntities = db.getAllEntities();
+    const filteredEntities = allEntities.filter((entity) =>
+      entity.name.toLowerCase().includes(query.toLowerCase())
+    );
+    return { success: true, entities: filteredEntities };
   } catch (error) {
     console.error("Error searching entities:", error);
     return { success: false, error: error.message };

@@ -2,165 +2,223 @@ const Database = require("better-sqlite3");
 const path = require("path");
 const fs = require("fs");
 
-class JournalDatabase {
+class DatabaseManager {
   constructor() {
-    const dbPath = path.join(__dirname, "../data/entities.db");
-
     // Ensure data directory exists
-    const dataDir = path.dirname(dbPath);
+    const dataDir = path.join(__dirname, "..", "data");
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
 
-    this.db = new Database(dbPath);
-    this.initializeTables();
+    this.db = new Database(path.join(dataDir, "entities.db"));
+    this.initTables();
   }
 
-  initializeTables() {
-    try {
-      // Create entities table
-      this.db.exec(`
-        CREATE TABLE IF NOT EXISTS entities (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          entry_id TEXT NOT NULL,
-          entity TEXT NOT NULL,
-          alias TEXT NOT NULL,
-          context TEXT NOT NULL,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-      `);
+  initTables() {
+    // Create entries table
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        date TEXT UNIQUE NOT NULL,
+        title TEXT,
+        content TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
 
-      // Create entity_aliases table for managing entity relationships
-      this.db.exec(`
-        CREATE TABLE IF NOT EXISTS entity_aliases (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          canonical_entity TEXT NOT NULL,
-          alias TEXT NOT NULL,
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          UNIQUE(canonical_entity, alias)
-        )
-      `);
+    // Create entities table
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS entities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL, -- 'person', 'place', 'media', etc.
+        canonical_name TEXT, -- for merged entities
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
 
-      // Create indexes for better performance
-      this.db.exec(`
-        CREATE INDEX IF NOT EXISTS idx_entities_entry_id ON entities(entry_id);
-        CREATE INDEX IF NOT EXISTS idx_entities_entity ON entities(entity);
-        CREATE INDEX IF NOT EXISTS idx_entities_alias ON entities(alias);
-        CREATE INDEX IF NOT EXISTS idx_entity_aliases_canonical ON entity_aliases(canonical_entity);
-      `);
+    // Create entity_aliases table for handling different names for same entity
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS entity_aliases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_id INTEGER NOT NULL,
+        alias TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (entity_id) REFERENCES entities (id) ON DELETE CASCADE,
+        UNIQUE(entity_id, alias)
+      )
+    `);
 
-      console.log("Database tables initialized successfully");
-    } catch (error) {
-      console.error("Error initializing database tables:", error);
-      throw error;
+    // Create entry_entities junction table (many-to-many)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS entry_entities (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_id INTEGER NOT NULL,
+        entity_id INTEGER NOT NULL,
+        mention_text TEXT NOT NULL, -- the actual text that was mentioned
+        context TEXT, -- surrounding text for context
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (entry_id) REFERENCES entries (id) ON DELETE CASCADE,
+        FOREIGN KEY (entity_id) REFERENCES entities (id) ON DELETE CASCADE,
+        UNIQUE(entry_id, entity_id, mention_text)
+      )
+    `);
+
+    // Create indexes for better performance
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_entries_date ON entries(date);
+      CREATE INDEX IF NOT EXISTS idx_entities_name ON entities(name);
+      CREATE INDEX IF NOT EXISTS idx_entities_type ON entities(type);
+      CREATE INDEX IF NOT EXISTS idx_entity_aliases_alias ON entity_aliases(alias);
+      CREATE INDEX IF NOT EXISTS idx_entry_entities_entry_id ON entry_entities(entry_id);
+      CREATE INDEX IF NOT EXISTS idx_entry_entities_entity_id ON entry_entities(entity_id);
+    `);
+  }
+
+  // Entry operations
+  saveEntry(date, title, content) {
+    const stmt = this.db.prepare(`
+      INSERT OR REPLACE INTO entries (date, title, content, updated_at)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    `);
+    return stmt.run(date, title, content);
+  }
+
+  getEntry(date) {
+    const stmt = this.db.prepare("SELECT * FROM entries WHERE date = ?");
+    return stmt.get(date);
+  }
+
+  getAllEntries() {
+    const stmt = this.db.prepare("SELECT * FROM entries ORDER BY date DESC");
+    return stmt.all();
+  }
+
+  // Entity operations
+  saveEntity(name, type, canonicalName = null) {
+    const stmt = this.db.prepare(`
+      INSERT OR IGNORE INTO entities (name, type, canonical_name)
+      VALUES (?, ?, ?)
+    `);
+    const result = stmt.run(name, type, canonicalName);
+
+    if (result.changes === 0) {
+      // Entity already exists, return existing ID
+      const getStmt = this.db.prepare(
+        "SELECT id FROM entities WHERE name = ? AND type = ?"
+      );
+      return getStmt.get(name, type);
     }
+
+    return { id: result.lastInsertRowid, name, type, canonicalName };
   }
 
-  saveEntities(entryId, entities) {
-    const deleteStmt = this.db.prepare(`
-      DELETE FROM entities WHERE entry_id = ?
-    `);
-
-    const insertStmt = this.db.prepare(`
-      INSERT INTO entities (entry_id, entity, alias, context)
-      VALUES (?, ?, ?, ?)
-    `);
-
-    const saveTransaction = this.db.transaction((entryId, entities) => {
-      // First, delete existing entities for this entry
-      deleteStmt.run(entryId);
-
-      // Then insert the new entities
-      for (const entity of entities) {
-        insertStmt.run(entryId, entity.entity, entity.alias, entity.context);
-      }
-    });
-
-    saveTransaction(entryId, entities);
-  }
-
-  getEntityMentions(entity) {
-    // First, get all aliases for this entity
-    const aliases = this.getEntityAliases(entity);
-    const allEntities = [entity, ...aliases];
-
-    const placeholders = allEntities.map(() => "?").join(",");
-
+  addEntityAlias(entityId, alias) {
     const stmt = this.db.prepare(`
-      SELECT DISTINCT e.entry_id, e.entity, e.alias, e.context, e.created_at
-      FROM entities e
-      WHERE e.entity IN (${placeholders}) OR e.alias IN (${placeholders})
-      ORDER BY e.created_at DESC
+      INSERT OR IGNORE INTO entity_aliases (entity_id, alias)
+      VALUES (?, ?)
     `);
-
-    return stmt.all(...allEntities, ...allEntities);
+    return stmt.run(entityId, alias);
   }
 
-  getEntityAliases(entity) {
-    const stmt = this.db.prepare(`
-      SELECT alias FROM entity_aliases 
-      WHERE canonical_entity = ?
-      UNION
-      SELECT canonical_entity FROM entity_aliases 
-      WHERE alias = ?
-    `);
+  findEntityByName(name, type = null) {
+    let query = "SELECT * FROM entities WHERE name = ?";
+    let params = [name];
 
-    const results = stmt.all(entity, entity);
-    return results.map((row) => row.alias || row.canonical_entity);
+    if (type) {
+      query += " AND type = ?";
+      params.push(type);
+    }
+
+    const stmt = this.db.prepare(query);
+    return stmt.get(...params);
   }
 
-  mergeEntities(fromEntity, toEntity) {
-    const transaction = this.db.transaction(() => {
-      // Add alias relationship
-      const aliasStmt = this.db.prepare(`
-        INSERT OR IGNORE INTO entity_aliases (canonical_entity, alias)
-        VALUES (?, ?)
-      `);
-      aliasStmt.run(toEntity, fromEntity);
+  findEntityByAlias(alias, type = null) {
+    let query = `
+      SELECT e.* FROM entities e
+      JOIN entity_aliases ea ON e.id = ea.entity_id
+      WHERE ea.alias = ?
+    `;
+    let params = [alias];
 
-      // Update existing entities to use the canonical entity
-      const updateStmt = this.db.prepare(`
-        UPDATE entities 
-        SET entity = ?, alias = ?
-        WHERE entity = ? OR alias = ?
-      `);
-      updateStmt.run(toEntity, toEntity, fromEntity, fromEntity);
-    });
+    if (type) {
+      query += " AND e.type = ?";
+      params.push(type);
+    }
 
-    transaction();
+    const stmt = this.db.prepare(query);
+    return stmt.get(...params);
   }
 
   getAllEntities() {
     const stmt = this.db.prepare(`
-      SELECT DISTINCT entity, context, COUNT(*) as mention_count
-      FROM entities
-      GROUP BY entity, context
-      ORDER BY mention_count DESC, entity ASC
+      SELECT e.*, 
+             GROUP_CONCAT(ea.alias, '|') as aliases
+      FROM entities e
+      LEFT JOIN entity_aliases ea ON e.id = ea.entity_id
+      GROUP BY e.id
+      ORDER BY e.name
     `);
-
     return stmt.all();
   }
 
-  searchEntities(query) {
+  // Entry-Entity relationship operations
+  linkEntryToEntity(entryId, entityId, mentionText, context = null) {
     const stmt = this.db.prepare(`
-      SELECT DISTINCT entity, context, COUNT(*) as mention_count
-      FROM entities
-      WHERE entity LIKE ? OR alias LIKE ?
-      GROUP BY entity, context
-      ORDER BY mention_count DESC, entity ASC
-      LIMIT 20
+      INSERT OR IGNORE INTO entry_entities (entry_id, entity_id, mention_text, context)
+      VALUES (?, ?, ?, ?)
     `);
-
-    const searchTerm = `%${query}%`;
-    return stmt.all(searchTerm, searchTerm);
+    return stmt.run(entryId, entityId, mentionText, context);
   }
 
-  getEntityCountForEntry(entryId) {
+  getEntityMentions(entityId) {
     const stmt = this.db.prepare(`
-      SELECT COUNT(*) as count FROM entities WHERE entry_id = ?
+      SELECT ee.*, e.date, e.title
+      FROM entry_entities ee
+      JOIN entries e ON ee.entry_id = e.id
+      WHERE ee.entity_id = ?
+      ORDER BY e.date DESC
     `);
-    const result = stmt.get(entryId);
-    return result.count;
+    return stmt.all(entityId);
+  }
+
+  getEntryEntities(entryId) {
+    const stmt = this.db.prepare(`
+      SELECT en.*, ee.mention_text, ee.context
+      FROM entry_entities ee
+      JOIN entities en ON ee.entity_id = en.id
+      WHERE ee.entry_id = ?
+    `);
+    return stmt.all(entryId);
+  }
+
+  // Merge entities (for handling aliases)
+  mergeEntities(sourceEntityId, targetEntityId) {
+    const transaction = this.db.transaction(() => {
+      // Move all aliases from source to target
+      const moveAliasesStmt = this.db.prepare(`
+        UPDATE entity_aliases 
+        SET entity_id = ? 
+        WHERE entity_id = ?
+      `);
+      moveAliasesStmt.run(targetEntityId, sourceEntityId);
+
+      // Move all entry relationships from source to target
+      const moveRelationsStmt = this.db.prepare(`
+        UPDATE entry_entities 
+        SET entity_id = ? 
+        WHERE entity_id = ?
+      `);
+      moveRelationsStmt.run(targetEntityId, sourceEntityId);
+
+      // Delete the source entity
+      const deleteStmt = this.db.prepare("DELETE FROM entities WHERE id = ?");
+      deleteStmt.run(sourceEntityId);
+    });
+
+    return transaction();
   }
 
   close() {
@@ -168,4 +226,4 @@ class JournalDatabase {
   }
 }
 
-module.exports = JournalDatabase;
+module.exports = DatabaseManager;
