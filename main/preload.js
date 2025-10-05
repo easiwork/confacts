@@ -19,4 +19,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getAllEntities: () => ipcRenderer.invoke("get-all-entities"),
   searchEntities: (query) => ipcRenderer.invoke("search-entities", query),
   getEntityMatches: (data) => ipcRenderer.invoke("get-entity-matches", data),
+  extractEntitiesRealtime: (content) =>
+    ipcRenderer.invoke("extract-entities-realtime", content),
 });

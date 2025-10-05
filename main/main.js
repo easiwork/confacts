@@ -242,20 +242,6 @@ ipcMain.handle("save-entry", async (event, { date, content }) => {
           // Check if entity already exists (by name or alias)
           let existingEntity = db.findEntityByName(entity.entity, entity.type);
 
-          if (!existingEntity) {
-            // Check if any alias matches
-            existingEntity = db.findEntityByAlias(entity.entity, entity.type);
-          }
-
-          // If still not found, try fuzzy matching
-          if (!existingEntity) {
-            existingEntity = findSimilarEntity(
-              entity.entity,
-              entity.type,
-              allExistingEntities
-            );
-          }
-
           let entityId;
           if (existingEntity) {
             // Use existing entity
@@ -438,6 +424,29 @@ ipcMain.handle("search-entities", async (event, query) => {
   } catch (error) {
     console.error("Error searching entities:", error);
     return { success: false, error: error.message };
+  }
+});
+
+// IPC handler for real-time entity extraction
+ipcMain.handle("extract-entities-realtime", async (event, content) => {
+  try {
+    if (!content || content.trim().length === 0) {
+      return [];
+    }
+
+    console.log(
+      "Extracting entities in real-time for content:",
+      content.substring(0, 100) + "..."
+    );
+    const entities = await extractEntities(content, "realtime");
+    console.log(
+      `Real-time extraction found ${entities.length} entities:`,
+      entities.map((e) => e.entity)
+    );
+    return entities;
+  } catch (error) {
+    console.error("Error in real-time entity extraction:", error);
+    return [];
   }
 });
 

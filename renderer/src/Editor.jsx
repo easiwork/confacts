@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import "./styles.css";
@@ -6,18 +6,93 @@ import "./styles.css";
 function Editor({ content, onChange, onEntityClick, theme }) {
   const [previewContent, setPreviewContent] = useState("");
   const [entities, setEntities] = useState([]);
+  const [isExtracting, setIsExtracting] = useState(false);
   const textareaRef = useRef(null);
+  const debounceTimeoutRef = useRef(null);
 
-  // Process content for entity linking using simple regex patterns
+  // Debounced entity extraction using Ollama
+  const debouncedExtractEntities = useCallback((text) => {
+    // Clear existing timeout
+    if (debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+    }
+
+    // Set new timeout for 2 seconds
+    debounceTimeoutRef.current = setTimeout(async () => {
+      if (text && text.trim().length > 0) {
+        setIsExtracting(true);
+        try {
+          const extractedEntities =
+            await window.electronAPI.extractEntitiesRealtime(text);
+          processExtractedEntities(text, extractedEntities);
+        } catch (error) {
+          console.error("Error extracting entities:", error);
+          // Fallback to simple regex-based extraction
+          processContentForEntities(text);
+        } finally {
+          setIsExtracting(false);
+        }
+      } else {
+        setPreviewContent("");
+        setEntities([]);
+      }
+    }, 2000);
+  }, []);
+
+  // Update preview immediately when content changes
   useEffect(() => {
     if (content) {
-      processContentForEntities(content);
+      // Update preview immediately with current entities (no entity extraction yet)
+      const processedContent = createClickableEntities(content, entities);
+      setPreviewContent(processedContent);
+
+      // Trigger debounced entity extraction
+      debouncedExtractEntities(content);
     } else {
       setPreviewContent("");
       setEntities([]);
     }
-  }, [content]);
+  }, [content, debouncedExtractEntities]);
 
+  // Update preview when entities change (from extraction)
+  useEffect(() => {
+    if (content && entities.length > 0) {
+      const processedContent = createClickableEntities(content, entities);
+      setPreviewContent(processedContent);
+    }
+  }, [entities]);
+
+  // Cleanup timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (debounceTimeoutRef.current) {
+        clearTimeout(debounceTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  // Process entities extracted by Ollama
+  const processExtractedEntities = (text, extractedEntities) => {
+    try {
+      // Convert Ollama entities to our format
+      const newEntities = extractedEntities.map((entity) => ({
+        name: entity.entity,
+        type: entity.type || "other",
+        context: entity.context || entity.entity,
+      }));
+
+      setEntities(newEntities);
+
+      // Update preview with new entities
+      const processedContent = createClickableEntities(text, newEntities);
+      setPreviewContent(processedContent);
+    } catch (error) {
+      console.error("Error processing extracted entities:", error);
+      setPreviewContent(text);
+    }
+  };
+
+  // Fallback regex-based entity extraction
   const processContentForEntities = async (text) => {
     try {
       // Simple regex-based entity extraction for preview
@@ -55,7 +130,7 @@ function Editor({ content, onChange, onEntityClick, theme }) {
       setPreviewContent(processedContent);
     } catch (error) {
       console.error("Error processing entities:", error);
-      setPreviewContent(content);
+      setPreviewContent(text);
     }
   };
 
@@ -156,9 +231,18 @@ function Editor({ content, onChange, onEntityClick, theme }) {
         <div className="preview-pane">
           <div className="pane-header">
             <h3>Preview</h3>
-            <span className="entity-count">
-              {entities.length} entities detected
-            </span>
+            <div className="entity-status">
+              {isExtracting ? (
+                <div className="extraction-status">
+                  <span className="extraction-indicator">⏳</span>
+                  <span className="extraction-text">Analyzing entities...</span>
+                </div>
+              ) : (
+                <span className="entity-count">
+                  {entities.length} entities detected
+                </span>
+              )}
+            </div>
           </div>
           <div
             className="preview-content"
