@@ -52,7 +52,9 @@ function Sidebar({
     try {
       if (window.electronAPI) {
         const result = await window.electronAPI.getAllEntities();
+        console.log("Sidebar: getAllEntities result:", result);
         if (result.success) {
+          console.log("Sidebar: Setting entities:", result.entities);
           setAllEntities(result.entities);
         } else {
           console.error("Failed to load entities:", result.error);
@@ -60,6 +62,7 @@ function Sidebar({
         }
       } else {
         // Browser mode - no data available
+        console.log("Sidebar: Browser mode - no electronAPI");
         setAllEntities([]);
       }
     } catch (error) {
@@ -231,26 +234,33 @@ function Sidebar({
               <div className="loading">Loading entities...</div>
             ) : (
               <div className="entities-grid">
-                {filteredEntities.map((entity) => (
-                  <div
-                    key={entity.id}
-                    className="entity-card"
-                    onClick={() => handleEntityClick(entity)}
-                  >
-                    <div className="entity-card-header">
-                      <span className="entity-icon">
-                        {getEntityTypeIcon(entity.type)}
-                      </span>
-                      <span className="entity-name">{entity.name}</span>
+                {filteredEntities.map((entity) => {
+                  console.log("Rendering entity:", entity);
+                  return (
+                    <div
+                      key={entity.id}
+                      className="entity-card"
+                      onClick={() => handleEntityClick(entity)}
+                    >
+                      <div className="entity-card-header">
+                        <span className="entity-icon">
+                          {getEntityTypeIcon(entity.type)}
+                        </span>
+                        <span className="entity-name">
+                          {entity.name || "No Name"}
+                        </span>
+                      </div>
+                      <div className="entity-card-footer">
+                        <span className="entity-type">
+                          {entity.type || "Unknown"}
+                        </span>
+                        <span className="mention-count">
+                          {entity.mention_count || 0} mentions
+                        </span>
+                      </div>
                     </div>
-                    <div className="entity-card-footer">
-                      <span className="entity-type">{entity.type}</span>
-                      <span className="mention-count">
-                        {entity.mention_count} mentions
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 

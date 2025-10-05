@@ -1,16 +1,14 @@
 import React, { useState, useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import nlp from "compromise";
 import "./styles.css";
 
 function Editor({ content, onChange, onEntityClick, theme }) {
   const [previewContent, setPreviewContent] = useState("");
   const [entities, setEntities] = useState([]);
-  const [isProcessing, setIsProcessing] = useState(false);
   const textareaRef = useRef(null);
 
-  // Process content for entity linking
+  // Process content for entity linking using simple regex patterns
   useEffect(() => {
     if (content) {
       processContentForEntities(content);
@@ -21,35 +19,23 @@ function Editor({ content, onChange, onEntityClick, theme }) {
   }, [content]);
 
   const processContentForEntities = async (text) => {
-    setIsProcessing(true);
     try {
-      // Extract entities using compromise directly
-      const doc = nlp(text);
+      // Simple regex-based entity extraction for preview
       const extractedEntities = [];
 
-      // Extract people
-      const people = doc.people().out("array");
-      people.forEach((person) => {
-        if (person && person.trim()) {
+      // Extract proper nouns (capitalized words that might be names)
+      const properNounPattern = /\b[A-Z][a-z]+(?: [A-Z][a-z]+)*\b/g;
+      let nounMatch;
+      while ((nounMatch = properNounPattern.exec(text)) !== null) {
+        const name = nounMatch[0];
+        if (name && name.trim() && name.length > 2) {
           extractedEntities.push({
-            name: person.trim(),
-            type: "person",
-            context: "person",
+            name: name.trim(),
+            type: "person", // Default to person for preview
+            context: "preview",
           });
         }
-      });
-
-      // Extract places
-      const places = doc.places().out("array");
-      places.forEach((place) => {
-        if (place && place.trim()) {
-          extractedEntities.push({
-            name: place.trim(),
-            type: "place",
-            context: "place",
-          });
-        }
-      });
+      }
 
       // Remove duplicates
       const uniqueEntities = [];
@@ -70,65 +56,70 @@ function Editor({ content, onChange, onEntityClick, theme }) {
     } catch (error) {
       console.error("Error processing entities:", error);
       setPreviewContent(content);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const getAllExistingEntities = async () => {
-    // This would typically fetch from database
-    // For now, return empty array - will be implemented when we connect to the database
-    if (window.electronAPI) {
-      // TODO: Implement database fetch
-      return [];
-    } else {
-      // Browser mode - return empty array
-      return [];
     }
   };
 
   const createClickableEntities = (text, entities) => {
-    let processedText = text;
+    if (!entities || entities.length === 0) {
+      return text;
+    }
 
     // Sort entities by length (longest first) to avoid partial replacements
     const sortedEntities = [...entities].sort(
       (a, b) => b.name.length - a.name.length
     );
 
+    // Use a more sophisticated approach to avoid overlapping replacements
+    const replacements = [];
+
     sortedEntities.forEach((entity) => {
-      // Create a regex that matches the entity name as a whole word
       const regex = new RegExp(
         `\\b${entity.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
         "gi"
       );
 
-      // Replace with clickable span
-      processedText = processedText.replace(
-        regex,
-        `<span class="entity-link" data-entity-name="${entity.name}" data-entity-type="${entity.type}">${entity.name}</span>`
-      );
+      let match;
+      while ((match = regex.exec(text)) !== null) {
+        // Check if this position is already covered by a longer entity
+        const isOverlapping = replacements.some(
+          (replacement) =>
+            match.index >= replacement.start && match.index < replacement.end
+        );
+
+        if (!isOverlapping) {
+          replacements.push({
+            start: match.index,
+            end: match.index + match[0].length,
+            entity: entity,
+            originalText: match[0],
+          });
+        }
+      }
+    });
+
+    // Sort replacements by position (descending) to replace from end to start
+    replacements.sort((a, b) => b.start - a.start);
+
+    let processedText = text;
+    replacements.forEach((replacement) => {
+      const before = processedText.substring(0, replacement.start);
+      const after = processedText.substring(replacement.end);
+      const replacementHtml = `<span class="entity-link" data-entity-name="${replacement.entity.name}" data-entity-type="${replacement.entity.type}">${replacement.originalText}</span>`;
+
+      processedText = before + replacementHtml + after;
     });
 
     return processedText;
   };
 
   const handleEntityClick = (entityName, entityType) => {
-    // Find the entity in our entities list
-    const entity = entities.find(
-      (ent) => ent.name === entityName && ent.type === entityType
-    );
-
-    if (entity) {
-      onEntityClick(entity);
-    } else {
-      // Create a temporary entity object if not found in current entities
-      const tempEntity = {
-        name: entityName,
-        type: entityType,
-        context: entityType,
-      };
-      onEntityClick(tempEntity);
-    }
+    // Create a temporary entity object for preview clicks
+    const tempEntity = {
+      name: entityName,
+      type: entityType,
+      context: "preview",
+    };
+    onEntityClick(tempEntity);
   };
 
   const handleTextChange = (e) => {
@@ -151,11 +142,6 @@ function Editor({ content, onChange, onEntityClick, theme }) {
         <div className="editor-pane">
           <div className="pane-header">
             <h3>Editor</h3>
-            {isProcessing && (
-              <span className="processing-indicator">
-                Processing entities...
-              </span>
-            )}
           </div>
           <textarea
             ref={textareaRef}

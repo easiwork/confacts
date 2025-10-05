@@ -94,6 +94,112 @@ app.on("activate", () => {
   }
 });
 
+// Function to find potential entity matches for disambiguation
+async function findPotentialMatches(entityName, entityType) {
+  try {
+    const allEntities = db.getAllEntities();
+    const potentialMatches = [];
+
+    // Find exact matches
+    const exactMatches = allEntities.filter(
+      (e) =>
+        e.name.toLowerCase() === entityName.toLowerCase() ||
+        e.canonical_name?.toLowerCase() === entityName.toLowerCase()
+    );
+
+    // Find alias matches
+    const aliasMatches = allEntities.filter((e) => {
+      if (e.aliases) {
+        const aliases = e.aliases.split("|");
+        return aliases.some(
+          (alias) => alias.toLowerCase() === entityName.toLowerCase()
+        );
+      }
+      return false;
+    });
+
+    // Find fuzzy matches (similar names)
+    const fuzzyMatches = allEntities.filter((e) => {
+      const similarity = calculateSimilarity(
+        entityName.toLowerCase(),
+        e.name.toLowerCase()
+      );
+      return similarity > 0.6; // 60% similarity threshold
+    });
+
+    // Combine and deduplicate matches
+    const allMatches = [...exactMatches, ...aliasMatches, ...fuzzyMatches];
+    const uniqueMatches = allMatches.filter(
+      (match, index, self) => index === self.findIndex((m) => m.id === match.id)
+    );
+
+    // Add mention counts
+    for (const match of uniqueMatches) {
+      const mentions = db.getEntityMentions(match.id);
+      match.mention_count = mentions.length;
+    }
+
+    return uniqueMatches;
+  } catch (error) {
+    console.error("Error finding potential matches:", error);
+    return [];
+  }
+}
+
+// Simple string similarity calculation
+function calculateSimilarity(str1, str2) {
+  const longer = str1.length > str2.length ? str1 : str2;
+  const shorter = str1.length > str2.length ? str2 : str1;
+
+  if (longer.length === 0) return 1.0;
+
+  const distance = levenshteinDistance(longer, shorter);
+  return (longer.length - distance) / longer.length;
+}
+
+// Levenshtein distance calculation
+function levenshteinDistance(str1, str2) {
+  const matrix = [];
+
+  for (let i = 0; i <= str2.length; i++) {
+    matrix[i] = [i];
+  }
+
+  for (let j = 0; j <= str1.length; j++) {
+    matrix[0][j] = j;
+  }
+
+  for (let i = 1; i <= str2.length; i++) {
+    for (let j = 1; j <= str1.length; j++) {
+      if (str2.charAt(i - 1) === str1.charAt(j - 1)) {
+        matrix[i][j] = matrix[i - 1][j - 1];
+      } else {
+        matrix[i][j] = Math.min(
+          matrix[i - 1][j - 1] + 1,
+          matrix[i][j - 1] + 1,
+          matrix[i - 1][j] + 1
+        );
+      }
+    }
+  }
+
+  return matrix[str2.length][str1.length];
+}
+
+// IPC handler for entity disambiguation
+ipcMain.handle(
+  "get-entity-matches",
+  async (event, { entityName, entityType }) => {
+    try {
+      const matches = await findPotentialMatches(entityName, entityType);
+      return { success: true, matches };
+    } catch (error) {
+      console.error("Error getting entity matches:", error);
+      return { success: false, error: error.message };
+    }
+  }
+);
+
 // IPC handlers for file operations
 ipcMain.handle("save-entry", async (event, { date, content }) => {
   try {
@@ -310,6 +416,7 @@ ipcMain.handle("get-all-entities", async (event) => {
       return { success: false, error: "Database not initialized" };
     }
     const entities = db.getAllEntities();
+    console.log("Main: getAllEntities returning:", entities);
     return { success: true, entities };
   } catch (error) {
     console.error("Error getting all entities:", error);
@@ -386,13 +493,12 @@ function findSimilarEntity(entityName, entityType, existingEntities) {
   return null;
 }
 
-// Entity extraction function
+// Entity extraction function using Ollama
 async function extractEntities(content, entryId) {
   try {
-    const nlp = require("compromise");
-    const doc = nlp(content);
+    const { Ollama } = require("ollama");
+    const ollama = new Ollama({ host: "http://localhost:11434" });
 
-    const entities = [];
     const sentences = content
       .split(/[.!?]+/)
       .filter((s) => s.trim().length > 0);
@@ -407,76 +513,58 @@ async function extractEntities(content, entryId) {
       return null;
     };
 
-    // Extract people
-    const people = doc.people();
-    people.forEach((person) => {
-      const text = person.text();
-      if (text && text.trim()) {
-        const context = findSentenceContext(text);
-        entities.push({
-          entity: text.trim(),
-          alias: text.trim(),
-          type: "person",
-          context: context || text.trim(),
-          entryId,
-        });
-      }
+    // Create a prompt for entity extraction
+    const prompt = `Extract all proper nouns (people, places, organizations, and other named entities) from the following text. Return them as a JSON array with this exact format:
+
+[
+  {"name": "Entity Name", "type": "person|place|organization|other"},
+  {"name": "Another Entity", "type": "person|place|organization|other"}
+]
+
+Text to analyze:
+"${content}"
+
+Only return the JSON array, no other text.`;
+
+    console.log("Sending prompt to Ollama...");
+
+    const response = await ollama.generate({
+      model: "llama3.2",
+      prompt: prompt,
+      stream: false,
+      options: {
+        temperature: 0.1,
+        top_p: 0.9,
+      },
     });
 
-    // Extract places
-    const places = doc.places();
-    places.forEach((place) => {
-      const text = place.text();
-      if (text && text.trim()) {
-        const context = findSentenceContext(text);
-        entities.push({
-          entity: text.trim(),
-          alias: text.trim(),
-          type: "place",
-          context: context || text.trim(),
-          entryId,
-        });
+    console.log("Ollama response:", response.response);
+
+    // Parse the JSON response
+    let extractedEntities = [];
+    try {
+      // Clean the response to extract just the JSON
+      const jsonMatch = response.response.match(/\[[\s\S]*\]/);
+      if (jsonMatch) {
+        extractedEntities = JSON.parse(jsonMatch[0]);
       }
+    } catch (parseError) {
+      console.error("Error parsing Ollama response:", parseError);
+      console.log("Raw response:", response.response);
+      return [];
+    }
+
+    // Convert to our entity format
+    const entities = extractedEntities.map((item) => {
+      const context = findSentenceContext(item.name);
+      return {
+        entity: item.name.trim(),
+        alias: item.name.trim(),
+        type: item.type || "other",
+        context: context || item.name.trim(),
+        entryId,
+      };
     });
-
-    // Extract organizations
-    const orgPattern =
-      /\b[A-Z][a-z]+(?: [A-Z][a-z]+)* (?:Inc|Corp|LLC|Ltd|Company|Co|University|College|School)\b/g;
-    let orgMatch;
-    while ((orgMatch = orgPattern.exec(content)) !== null) {
-      const text = orgMatch[0];
-      if (text && text.trim()) {
-        const context = findSentenceContext(text);
-        entities.push({
-          entity: text.trim(),
-          alias: text.trim(),
-          type: "organization",
-          context: context || text.trim(),
-          entryId,
-        });
-      }
-    }
-
-    // Extract simple proper nouns (capitalized words that might be names)
-    const properNounPattern = /\b[A-Z][a-z]+ [A-Z][a-z]+\b/g;
-    let nounMatch;
-    while ((nounMatch = properNounPattern.exec(content)) !== null) {
-      const text = nounMatch[0];
-      if (
-        text &&
-        text.trim() &&
-        !entities.some((e) => e.entity === text.trim())
-      ) {
-        const context = findSentenceContext(text);
-        entities.push({
-          entity: text.trim(),
-          alias: text.trim(),
-          type: "person",
-          context: context || text.trim(),
-          entryId,
-        });
-      }
-    }
 
     // Remove duplicates based on entity name and type
     const uniqueEntities = [];
@@ -490,9 +578,61 @@ async function extractEntities(content, entryId) {
       }
     });
 
+    console.log(
+      `Ollama extracted ${uniqueEntities.length} entities:`,
+      uniqueEntities.map((e) => e.entity)
+    );
     return uniqueEntities;
   } catch (error) {
-    console.error("Error extracting entities:", error);
-    return [];
+    console.error("Error extracting entities with Ollama:", error);
+
+    // Fallback to simple regex-based extraction if Ollama fails
+    console.log("Falling back to regex-based extraction...");
+    return fallbackEntityExtraction(content, entryId);
   }
+}
+
+// Fallback entity extraction using regex patterns
+function fallbackEntityExtraction(content, entryId) {
+  const entities = [];
+  const sentences = content.split(/[.!?]+/).filter((s) => s.trim().length > 0);
+
+  const findSentenceContext = (entityText) => {
+    for (const sentence of sentences) {
+      if (sentence.toLowerCase().includes(entityText.toLowerCase())) {
+        return sentence.trim();
+      }
+    }
+    return null;
+  };
+
+  // Extract proper nouns (capitalized words that might be names)
+  const properNounPattern = /\b[A-Z][a-z]+(?: [A-Z][a-z]+)*\b/g;
+  let nounMatch;
+  while ((nounMatch = properNounPattern.exec(content)) !== null) {
+    const text = nounMatch[0];
+    if (text && text.trim() && text.length > 2) {
+      const context = findSentenceContext(text);
+      entities.push({
+        entity: text.trim(),
+        alias: text.trim(),
+        type: "person",
+        context: context || text.trim(),
+        entryId,
+      });
+    }
+  }
+
+  // Remove duplicates
+  const uniqueEntities = [];
+  const seen = new Set();
+  entities.forEach((entity) => {
+    const key = `${entity.entity.toLowerCase()}_${entity.type}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      uniqueEntities.push(entity);
+    }
+  });
+
+  return uniqueEntities;
 }

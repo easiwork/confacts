@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import Editor from "./Editor";
 import Sidebar from "./Sidebar";
+import EntityDisambiguationModal from "./EntityDisambiguationModal";
 import "./styles.css";
 
 function App() {
@@ -11,6 +12,16 @@ function App() {
   const [selectedEntity, setSelectedEntity] = useState(null);
   const [theme, setTheme] = useState("light");
   const [sidebarWidth, setSidebarWidth] = useState(300);
+
+  // Entity disambiguation state
+  const [disambiguationModal, setDisambiguationModal] = useState({
+    isOpen: false,
+    extractedEntity: null,
+    potentialMatches: [],
+    onConfirm: null,
+  });
+  const [pendingEntities, setPendingEntities] = useState([]);
+  const [currentEntityIndex, setCurrentEntityIndex] = useState(0);
 
   // Initialize app
   useEffect(() => {
@@ -164,6 +175,94 @@ function App() {
     setSelectedEntity(null);
   };
 
+  // Entity disambiguation functions
+  const processEntitiesWithDisambiguation = async (entities) => {
+    if (!entities || entities.length === 0) return;
+
+    setPendingEntities(entities);
+    setCurrentEntityIndex(0);
+    await processNextEntity();
+  };
+
+  const processNextEntity = async () => {
+    if (currentEntityIndex >= pendingEntities.length) {
+      // All entities processed, clear pending state
+      setPendingEntities([]);
+      setCurrentEntityIndex(0);
+      return;
+    }
+
+    const entity = pendingEntities[currentEntityIndex];
+
+    // Get potential matches for this entity
+    if (window.electronAPI) {
+      try {
+        const result = await window.electronAPI.getEntityMatches({
+          entityName: entity.entity,
+          entityType: entity.type,
+        });
+
+        if (result.success && result.matches.length > 0) {
+          // Show disambiguation modal
+          setDisambiguationModal({
+            isOpen: true,
+            extractedEntity: entity,
+            potentialMatches: result.matches,
+            onConfirm: handleEntityDisambiguationConfirm,
+          });
+        } else {
+          // No matches found, create new entity
+          await handleEntityDisambiguationConfirm(null, entity);
+        }
+      } catch (error) {
+        console.error("Error getting entity matches:", error);
+        // Fallback: create new entity
+        await handleEntityDisambiguationConfirm(null, entity);
+      }
+    } else {
+      // Browser mode: create new entity
+      await handleEntityDisambiguationConfirm(null, entity);
+    }
+  };
+
+  const handleEntityDisambiguationConfirm = async (
+    selectedMatch,
+    extractedEntity
+  ) => {
+    // Close modal
+    setDisambiguationModal({
+      isOpen: false,
+      extractedEntity: null,
+      potentialMatches: [],
+      onConfirm: null,
+    });
+
+    // Process the entity (this would normally save to database)
+    console.log("Entity disambiguation result:", {
+      extractedEntity,
+      selectedMatch,
+      action: selectedMatch ? "use_existing" : "create_new",
+    });
+
+    // Move to next entity
+    setCurrentEntityIndex((prev) => prev + 1);
+    setTimeout(() => processNextEntity(), 100);
+  };
+
+  const handleEntityDisambiguationCancel = () => {
+    // Close modal and skip this entity
+    setDisambiguationModal({
+      isOpen: false,
+      extractedEntity: null,
+      potentialMatches: [],
+      onConfirm: null,
+    });
+
+    // Move to next entity
+    setCurrentEntityIndex((prev) => prev + 1);
+    setTimeout(() => processNextEntity(), 100);
+  };
+
   const toggleSidebar = () => {
     setSidebarOpen(!sidebarOpen);
   };
@@ -198,6 +297,30 @@ function App() {
         <div className="header-right">
           <button onClick={toggleTheme} className="theme-toggle">
             {theme === "light" ? "🌙" : "☀️"}
+          </button>
+          <button
+            onClick={() =>
+              processEntitiesWithDisambiguation([
+                {
+                  entity: "Nathaniel",
+                  type: "person",
+                  context: "test context",
+                },
+                {
+                  entity: "John Smith",
+                  type: "person",
+                  context: "test context",
+                },
+              ])
+            }
+            className="test-disambiguation-button"
+            style={{
+              marginRight: "8px",
+              padding: "8px 12px",
+              fontSize: "12px",
+            }}
+          >
+            Test Disambiguation
           </button>
           <button onClick={saveEntry} className="save-button">
             Save
@@ -237,6 +360,15 @@ function App() {
           />
         )}
       </div>
+
+      {/* Entity Disambiguation Modal */}
+      <EntityDisambiguationModal
+        isOpen={disambiguationModal.isOpen}
+        onClose={handleEntityDisambiguationCancel}
+        onConfirm={disambiguationModal.onConfirm}
+        extractedEntity={disambiguationModal.extractedEntity}
+        potentialMatches={disambiguationModal.potentialMatches}
+      />
     </div>
   );
 }

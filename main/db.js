@@ -155,9 +155,11 @@ class DatabaseManager {
   getAllEntities() {
     const stmt = this.db.prepare(`
       SELECT e.*, 
-             GROUP_CONCAT(ea.alias, '|') as aliases
+             GROUP_CONCAT(ea.alias, '|') as aliases,
+             COUNT(ee.id) as mention_count
       FROM entities e
       LEFT JOIN entity_aliases ea ON e.id = ea.entity_id
+      LEFT JOIN entry_entities ee ON e.id = ee.entity_id
       GROUP BY e.id
       ORDER BY e.name
     `);
