@@ -1,0 +1,316 @@
+const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const path = require("path");
+const fs = require("fs").promises;
+const Database = require("./db");
+const Store = require("electron-store");
+
+// Initialize electron-store for settings
+const store = new Store();
+
+let mainWindow;
+let db;
+
+function createWindow() {
+  // Create the browser window
+  mainWindow = new BrowserWindow({
+    width: store.get("windowWidth", 1200),
+    height: store.get("windowHeight", 800),
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      preload: path.join(__dirname, "preload.js"),
+    },
+    titleBarStyle: "hiddenInset",
+    trafficLightPosition: { x: 20, y: 20 },
+    show: false,
+  });
+
+  // Load the app
+  // In development mode (when running npm run dev), always use the dev server
+  if (process.env.NODE_ENV !== "production") {
+    console.log("Loading development URL: http://localhost:5173");
+    mainWindow.loadURL("http://localhost:5173");
+    mainWindow.webContents.openDevTools();
+  } else {
+    console.log("Loading production file");
+    mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
+  }
+
+  // Show window when ready
+  mainWindow.once("ready-to-show", () => {
+    console.log("Window ready to show");
+    mainWindow.show();
+  });
+
+  // Fallback: show window after 3 seconds even if ready-to-show doesn't fire
+  setTimeout(() => {
+    if (mainWindow && !mainWindow.isVisible()) {
+      console.log("Fallback: showing window after timeout");
+      mainWindow.show();
+    }
+  }, 3000);
+
+  // Add error handling for page load
+  mainWindow.webContents.on(
+    "did-fail-load",
+    (event, errorCode, errorDescription, validatedURL) => {
+      console.error("Failed to load:", errorDescription, "URL:", validatedURL);
+    }
+  );
+
+  mainWindow.webContents.on("did-finish-load", () => {
+    console.log("Page finished loading");
+  });
+
+  // Save window size on close
+  mainWindow.on("resize", () => {
+    const [width, height] = mainWindow.getSize();
+    store.set("windowWidth", width);
+    store.set("windowHeight", height);
+  });
+
+  // Initialize database
+  try {
+    db = new Database();
+    console.log("Database initialized successfully");
+  } catch (error) {
+    console.error("Error initializing database:", error);
+  }
+}
+
+// App event handlers
+app.whenReady().then(createWindow);
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});
+
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) {
+    createWindow();
+  }
+});
+
+// IPC handlers for file operations
+ipcMain.handle("save-entry", async (event, { date, content }) => {
+  try {
+    const filename = `${date}.md`;
+    const filepath = path.join(__dirname, "../data/entries", filename);
+
+    // Ensure directory exists
+    await fs.mkdir(path.dirname(filepath), { recursive: true });
+
+    // Write file
+    await fs.writeFile(filepath, content, "utf8");
+
+    // Extract entities and save to database
+    if (db) {
+      const entities = await extractEntities(content, date);
+      console.log(
+        `Extracted ${entities.length} entities for entry ${date}:`,
+        entities.map((e) => e.entity)
+      );
+      await db.saveEntities(date, entities);
+      const count = db.getEntityCountForEntry(date);
+      console.log(`Total entities in database for entry ${date}: ${count}`);
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error("Error saving entry:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("load-entry", async (event, date) => {
+  try {
+    const filename = `${date}.md`;
+    const filepath = path.join(__dirname, "../data/entries", filename);
+
+    const content = await fs.readFile(filepath, "utf8");
+    return { success: true, content };
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return { success: true, content: "" };
+    }
+    console.error("Error loading entry:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-entries", async (event) => {
+  try {
+    const entriesDir = path.join(__dirname, "../data/entries");
+    const files = await fs.readdir(entriesDir);
+
+    const entries = files
+      .filter((file) => file.endsWith(".md"))
+      .map((file) => file.replace(".md", ""))
+      .sort()
+      .reverse();
+
+    return { success: true, entries };
+  } catch (error) {
+    console.error("Error getting entries:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-entity-mentions", async (event, entity) => {
+  try {
+    if (!db) {
+      return { success: false, error: "Database not initialized" };
+    }
+    const mentions = await db.getEntityMentions(entity);
+    return { success: true, mentions };
+  } catch (error) {
+    console.error("Error getting entity mentions:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("merge-entities", async (event, { fromEntity, toEntity }) => {
+  try {
+    if (!db) {
+      return { success: false, error: "Database not initialized" };
+    }
+    await db.mergeEntities(fromEntity, toEntity);
+    return { success: true };
+  } catch (error) {
+    console.error("Error merging entities:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("get-settings", async (event) => {
+  return {
+    theme: store.get("theme", "light"),
+    windowWidth: store.get("windowWidth", 1200),
+    windowHeight: store.get("windowHeight", 800),
+  };
+});
+
+ipcMain.handle("save-settings", async (event, settings) => {
+  Object.entries(settings).forEach(([key, value]) => {
+    store.set(key, value);
+  });
+  return { success: true };
+});
+
+ipcMain.handle("get-all-entities", async (event) => {
+  try {
+    if (!db) {
+      return { success: false, error: "Database not initialized" };
+    }
+    const entities = await db.getAllEntities();
+    return { success: true, entities };
+  } catch (error) {
+    console.error("Error getting all entities:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+ipcMain.handle("search-entities", async (event, query) => {
+  try {
+    if (!db) {
+      return { success: false, error: "Database not initialized" };
+    }
+    const entities = await db.searchEntities(query);
+    return { success: true, entities };
+  } catch (error) {
+    console.error("Error searching entities:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+// Entity extraction function
+async function extractEntities(content, entryId) {
+  try {
+    const nlp = require("compromise");
+    const doc = nlp(content);
+
+    const entities = [];
+
+    // Extract people
+    const people = doc.people().out("array");
+    people.forEach((person) => {
+      if (person && person.trim()) {
+        entities.push({
+          entity: person.trim(),
+          alias: person.trim(),
+          context: "person",
+          entryId,
+        });
+      }
+    });
+
+    // Extract places
+    const places = doc.places().out("array");
+    places.forEach((place) => {
+      if (place && place.trim()) {
+        entities.push({
+          entity: place.trim(),
+          alias: place.trim(),
+          context: "place",
+          entryId,
+        });
+      }
+    });
+
+    // Extract organizations (compromise doesn't have organizations, so we'll use a simple pattern)
+    const orgPattern =
+      /\b[A-Z][a-z]+(?: [A-Z][a-z]+)* (?:Inc|Corp|LLC|Ltd|Company|Co|University|College|School)\b/g;
+    const orgMatches = content.match(orgPattern);
+    if (orgMatches) {
+      orgMatches.forEach((org) => {
+        if (org && org.trim()) {
+          entities.push({
+            entity: org.trim(),
+            alias: org.trim(),
+            context: "organization",
+            entryId,
+          });
+        }
+      });
+    }
+
+    // Also extract simple proper nouns (capitalized words that might be names)
+    const properNounPattern = /\b[A-Z][a-z]+ [A-Z][a-z]+\b/g;
+    const properNouns = content.match(properNounPattern);
+    if (properNouns) {
+      properNouns.forEach((noun) => {
+        if (
+          noun &&
+          noun.trim() &&
+          !entities.some((e) => e.entity === noun.trim())
+        ) {
+          entities.push({
+            entity: noun.trim(),
+            alias: noun.trim(),
+            context: "person",
+            entryId,
+          });
+        }
+      });
+    }
+
+    // Remove duplicates based on entity name (case-insensitive)
+    const uniqueEntities = [];
+    const seen = new Set();
+
+    entities.forEach((entity) => {
+      const key = entity.entity.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueEntities.push(entity);
+      }
+    });
+
+    return uniqueEntities;
+  } catch (error) {
+    console.error("Error extracting entities:", error);
+    return [];
+  }
+}

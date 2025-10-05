@@ -1,0 +1,67 @@
+{
+  "name": "confacts-journal",
+  "version": "1.0.0",
+  "description": "An Electron-based journaling app with entity linking",
+  "main": "main/main.js",
+  "scripts": {
+    "dev": "concurrently \"npm run dev:vite\" \"npm run dev:electron\"",
+    "dev:vite": "vite",
+    "dev:electron": "wait-on http://localhost:5173 && electron .",
+    "build": "vite build",
+    "build:electron": "npm run build && electron-builder",
+    "postinstall": "electron-builder install-app-deps && node scripts/rebuild-sqlite.js",
+    "rebuild-sqlite": "node scripts/rebuild-sqlite.js"
+  },
+  "keywords": [
+    "electron",
+    "journal",
+    "markdown",
+    "nlp",
+    "entity-linking"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/rAssistanteact": "^18.2.43",
+    "@types/react-dom": "^18.2.17",
+    "@vitejs/plugin-react": "^4.2.1",
+    "concurrently": "^8.2.2",
+    "electron": "^28.1.0",
+    "electron-builder": "^24.9.1",
+    "vite": "^5.0.8",
+    "wait-on": "^7.2.0"
+  },
+  "dependencies": {
+    "better-sqlite3": "^9.2.2",
+    "compromise": "^14.10.0",
+    "electron-store": "^8.1.0",
+    "fuse.js": "^7.0.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-markdown": "^9.0.1",
+    "react-split-pane-next": "^1.0.6",
+    "remark-gfm": "^4.0.0"
+  },
+  "build": {
+    "appId": "com.confacts.journal",
+    "productName": "Confacts Journal",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main/**/*",
+      "renderer/**/*",
+      "data/**/*",
+      "node_modules/**/*"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage"
+    }
+  }
+}
