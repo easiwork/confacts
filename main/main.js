@@ -21,7 +21,7 @@ function createWindow() {
       preload: path.join(__dirname, "preload.js"),
       enableRemoteModule: false,
     },
-    titleBarStyle: "hiddenInset",
+    // titleBarStyle: "hiddenInset",
     trafficLightPosition: { x: 20, y: 20 },
     show: false,
   });
